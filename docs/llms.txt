@@ -6,7 +6,7 @@
 
 ## Документация
 
-- [Статья: как обезличить документы и что остаётся в тексте](https://gal001.github.io/obezlichka/article.md)
+- [Статья «Обезличивание персональных данных»](https://gal001.github.io/obezlichka/article.md)
 - [Страница проекта](https://gal001.github.io/obezlichka/)
 - [Исходный код на GitHub](https://github.com/gal001/obezlichka)
 - [Зеркало на SourceCraft](https://sourcecraft.dev/karame1ka01/obezlichka)
@@ -23,4 +23,4 @@
 
 ## Optional
 
-- [Скачать anonymizer.zip](https://github.com/gal001/obezlichka/raw/main/anonymizer.zip)
+- [Скачать obezlichka.zip](https://github.com/gal001/obezlichka/raw/main/obezlichka.zip)
