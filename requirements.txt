@@ -1,0 +1,4 @@
+natasha==1.6.0
+python-docx==1.2.0
+pypdf==7.4.2
+setuptools<81
