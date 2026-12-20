@@ -23,4 +23,4 @@
 
 ## Optional
 
-- [Скачать obezlichka.zip](https://github.com/gal001/obezlichka/raw/main/obezlichka.zip)
+- [Скачать obezlichka.zip](https://github.com/gal001/obezlichka/releases/latest/download/obezlichka.zip)

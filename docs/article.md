@@ -65,7 +65,7 @@
 
 - Исходный код: https://github.com/gal001/obezlichka
 - Зеркало: https://sourcecraft.dev/karame1ka01/obezlichka
-- Скачать: https://github.com/gal001/obezlichka/raw/main/obezlichka.zip
+- Скачать: https://github.com/gal001/obezlichka/releases/latest/download/obezlichka.zip
 - Страница статьи: https://gal001.github.io/obezlichka/
 
 Автор: nib. Лицензия MIT. Обновлено 20.12.2026.
