@@ -1,7 +1,7 @@
 import os
 import re
 
-RULES_VERSION = '2026-12-20.13'
+RULES_VERSION = '2026-12-21.01'
 LAW_ABBRS = {'вс', 'кс', 'вас', 'гк', 'гпк', 'жк', 'ск', 'нк', 'зк', 'тк', 'ук', 'кас', 'апк', 'коап'}
 from functools import lru_cache
 
@@ -137,6 +137,68 @@ SURNAME_LIKE_RE = re.compile(
     r'(?:а|я|у|ю|е|ы|и|ой|ою|ым|ом|ого|ому|ыми|ых|их|ую|ий|ый|ая|ое)?$')
 SURNAME_BEFORE_RE = re.compile(r'(?<![А-ЯЁа-яёA-Za-z0-9\-])([А-ЯЁ][а-яё\-]{2,})\s*$')
 SURNAME_AFTER_RE = re.compile(r'\s+([А-ЯЁ][а-яё\-]{2,})(?![А-ЯЁа-яё])')
+
+# Отчество (Иванович, Петровна, Ильинична…) — не считать его фамилией в ключе ФИО
+PATRONYMIC_RE = re.compile(
+    r'^[А-ЯЁа-яё][а-яё\-]*?(?:ович|евич|ёвич|ична|инична|овна|евна|ёвна|ич)'
+    r'(?:а|я|у|ю|е|ы|и|ем|ом|ой|ою|ей|ею)?$', re.IGNORECASE)
+
+
+def _is_patronymic(word):
+    return bool(PATRONYMIC_RE.match(word.strip()))
+
+
+@lru_cache(maxsize=20000)
+def _grammemes(word):
+    _, morph, _ = get_nlp()
+    if morph is None:
+        return frozenset()
+    try:
+        parsed = morph.parse(word.lower().replace('ё', 'е'))
+    except Exception:
+        return frozenset()
+    if not parsed:
+        return frozenset()
+    return frozenset(str(parsed[0].tag).replace(' ', ',').split(','))
+
+
+def _is_surnameish(word):
+    """Похоже ли слово на фамилию: русский фамильный суффикс или морфология Surn."""
+    w = word.strip()
+    if not w:
+        return False
+    if SURNAME_LIKE_RE.match(w.capitalize()):
+        return True
+    return 'Surn' in _grammemes(w)
+
+
+# Копия текста для NER: подряд идущие слова ЗАГЛАВНЫМИ (ФИО, должность+ФИО) → «Заглавная+строчные».
+# Длина не меняется (смещения те же); NER на капсе путает ФИО с организациями.
+# Одиночные аббревиатуры (ОГРНИП, БИК, ИП, УК, РФ) не трогаем: «Огрнип»/«Бик» NER принимает за имя.
+_CAPS_RUN_RE = re.compile(
+    r'(?<![А-ЯЁа-яё])[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*(?:\s+[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*)+(?![А-ЯЁа-яё])')
+
+
+def _ner_case_text(text):
+    def repl(m):
+        return re.sub(r'[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*',
+                      lambda w: '-'.join(p.capitalize() for p in w.group(0).split('-')),
+                      m.group(0))
+    return _CAPS_RUN_RE.sub(repl, text)
+
+
+# Детерминированный fallback для ФИО ЗАГЛАВНЫМИ (когда NER молчит или видит ОРГАНИЗАЦИЮ)
+_CAPS_PATRONYMIC = (r'[А-ЯЁ]{2,}(?:ОВИЧ|ЕВИЧ|ЁВИЧ|ИЧНА|ИНИЧНА|ОВНА|ЕВНА|ЁВНА)'
+                    r'(?:А|Я|У|Ю|Е|Ы|И|ОМ|ЕМ|ОЙ|ОЮ|ЕЙ|ЕЮ)?')
+CAPS_FIO_RE = re.compile(
+    r'(?<![А-ЯЁа-яёA-Za-z0-9\-])'
+    r'[А-ЯЁ][А-ЯЁ\-]{2,}\s+[А-ЯЁ][А-ЯЁ\-]{1,}\s+' + _CAPS_PATRONYMIC +
+    r'(?![А-ЯЁа-яёA-Za-z0-9])')
+CAPS_FIO_INITIALS_RE = re.compile(
+    r'(?<![А-ЯЁа-яёA-Za-z0-9\-])[А-ЯЁ][А-ЯЁ\-]{2,}\s+[А-ЯЁ]\.\s?[А-ЯЁ]\.'
+    r'(?![А-ЯЁа-яёA-Za-z0-9])')
+# тот же шаблон через lookahead: перебор всех позиций, отклонённое совпадение не съедает следующее
+CAPS_FIO_LOOKAHEAD_RE = re.compile(r'(?=(' + CAPS_FIO_RE.pattern + r'))')
 
 
 def _parse_address(text, m):
@@ -352,8 +414,9 @@ class DocumentAnonymizer:
             return f"{self.stem_surname(words[0])}_{'_'.join(initials[:2])}"
         if len(words) >= 2 and not initials:
             # фамилия обычно первая; «Иваном Сергеевичем Ивановым» — фамилия последняя
+            # отчество (-ович/-евна/...) фамилией не считать
             first_sur = SURNAME_LIKE_RE.match(words[0].capitalize())
-            last_sur = SURNAME_LIKE_RE.match(words[-1].capitalize())
+            last_sur = SURNAME_LIKE_RE.match(words[-1].capitalize()) and not _is_patronymic(words[-1])
             if not first_sur and last_sur:
                 return f"{self.stem_surname(words[-1])}_{'_'.join(w[0] for w in words[:-1][:2])}"
             return f"{self.stem_surname(words[0])}_{'_'.join(w[0] for w in words[1:3])}"
@@ -374,7 +437,7 @@ class DocumentAnonymizer:
                 if c == 'ФИО' and ex_key != n_key and (ex_key.startswith(n_key + "_") or n_key.startswith(ex_key + "_")):
                     self.mapping[('ФИО', n_key)] = tag
                     stem = n_key.split('_')[0]
-                    if len(stem) >= 4:
+                    if len(stem) >= 4 and not _is_patronymic(stem):
                         self.known_surnames[stem] = tag
                     self._count(cat)
                     return tag
@@ -406,7 +469,7 @@ class DocumentAnonymizer:
             self._org_raw.setdefault(n_key, raw_val)
         if cat == 'ФИО':
             stem = n_key.split('_')[0]
-            if len(stem) >= 4:
+            if len(stem) >= 4 and not _is_patronymic(stem):
                 self.known_surnames[stem] = tag
         elif cat == 'ОРГАНИЗАЦИЯ':
             q = re.search(r'[«"„][^»"“]{3,}[»"“]', raw_val)
@@ -616,9 +679,34 @@ class DocumentAnonymizer:
         text = SBER_RE.sub(_sber, text)
         text = re.sub(ORG_BARE_RE, lambda m: m.group(0) if self._bare_org_excluded(m.group(0)) else self.get_tag('ОРГАНИЗАЦИЯ', m.group(0), m.group(0)), text)
         text = self._replace_aliases(text)
+        # fallback без NER: ФИО, набранное ЗАГЛАВНЫМИ (ФАМИЛИЯ ИМЯ ОТЧЕСТВО / ФАМИЛИЯ И.И.)
+        # смотрим совпадения через lookahead: отклонённое «ОБВИНЯЕМЫЙ ...» не съедает
+        # валидную тройку, начинающуюся со следующего слова
+        spans = []
+        for m in CAPS_FIO_LOOKAHEAD_RE.finditer(text):
+            raw = m.group(1)
+            if self.is_excluded(raw) or not _is_surnameish(raw.split()[0]):
+                continue
+            if spans and m.start(1) < spans[-1][1]:
+                continue
+            spans.append((m.start(1), m.end(1), raw))
+        for st, en, raw in reversed(spans):
+            text = text[:st] + self.get_tag('ФИО', raw, raw) + text[en:]
+
+        def _caps_initials(m):
+            raw = m.group(0)
+            if self.is_excluded(raw):
+                return raw
+            # первое слово — фамилия (а не должность/слово вроде «ОБВИНЯЕМЫЙ А.П.»)
+            if not _is_surnameish(raw.split()[0]):
+                return raw
+            return self.get_tag('ФИО', raw, raw)
+        text = CAPS_FIO_INITIALS_RE.sub(_caps_initials, text)
         segmenter, morph_vocab, ner_tagger = get_nlp()
         if ner_tagger is not None:
-            doc = _nlp["doc"](text)
+            # NER читает копию, где КАПС → «Заглавная+строчные» (длина та же, смещения те же)
+            ner_text = _ner_case_text(text)
+            doc = _nlp["doc"](ner_text)
             doc.segment(segmenter)
             doc.tag_ner(ner_tagger)
             for s in doc.spans:
@@ -627,50 +715,61 @@ class DocumentAnonymizer:
             merged = [spans[0]] if spans else []
             for cur in spans[1:]:
                 prev = merged[-1]
-                if prev.type == 'PER' and cur.type == 'PER' and re.fullmatch(r'[\s.]+', text[prev.stop:cur.start]):
+                prev_w = ner_text[prev.start:prev.stop].strip()
+                cur_w = ner_text[cur.start:cur.stop].strip()
+                if prev.type == 'PER' and cur.type == 'PER' and re.fullmatch(r'[\s.]+', ner_text[prev.stop:cur.start]):
                     prev.stop = cur.stop
-                    prev.text = text[prev.start:cur.stop]
                     prev.normal = f"{prev.normal or prev.text} {cur.normal or cur.text}"
-                elif (cur.type == 'PER' and prev.type in ('LOC', 'ORG') and ' ' not in prev.text.strip()
-                      and SURNAME_LIKE_RE.match(prev.text.strip()) and ' ' in cur.text.strip()
-                      and re.fullmatch(r'\s+', text[prev.stop:cur.start])):
+                elif (cur.type == 'PER' and prev.type in ('LOC', 'ORG') and ' ' not in prev_w
+                      and SURNAME_LIKE_RE.match(prev_w.capitalize()) and ' ' in cur_w
+                      and re.fullmatch(r'\s+', ner_text[prev.stop:cur.start])):
                     # фамилия в косвенном падеже после тега адреса NER метит как LOC («[АДРЕС_1], завещала Иванову Роману Сергеевичу»)
                     prev.type = 'PER'
                     prev.stop = cur.stop
-                    prev.text = text[prev.start:cur.stop]
                     prev.normal = f"{prev.normal or prev.text} {cur.normal or cur.text}"
                 else:
                     merged.append(cur)
             # NER иногда не метит фамилию в косвенном падеже («за Ивановым Иваном Сергеевичем»):
-            # приклеиваем фамилию-соседа к PER-метке.
+            # приклеиваем фамилию-соседа к PER-метке (по нормализованной копии — виден КАПС).
             for idx, s in enumerate(merged):
                 if s.type != 'PER':
                     continue
                 prev_stop = merged[idx - 1].stop if idx > 0 else 0
-                next_start = merged[idx + 1].start if idx + 1 < len(merged) else len(text)
-                mb = SURNAME_BEFORE_RE.search(text[prev_stop:s.start])
-                if mb and SURNAME_LIKE_RE.match(mb.group(1)) and not self.is_excluded(mb.group(1)):
+                next_start = merged[idx + 1].start if idx + 1 < len(merged) else len(ner_text)
+                mb = SURNAME_BEFORE_RE.search(ner_text[prev_stop:s.start])
+                if mb and SURNAME_LIKE_RE.match(mb.group(1)) and not _is_patronymic(mb.group(1)) and not self.is_excluded(mb.group(1)):
                     s.start = prev_stop + mb.start(1)
-                    s.text = text[s.start:s.stop]
-                    s.normal = s.text
+                    s.normal = ner_text[s.start:s.stop]
                     continue
-                ma = SURNAME_AFTER_RE.match(text, s.stop)
-                if ma and ma.end(1) <= next_start and SURNAME_LIKE_RE.match(ma.group(1)) and not self.is_excluded(ma.group(1)):
+                ma = SURNAME_AFTER_RE.match(ner_text, s.stop)
+                if ma and ma.end(1) <= next_start and SURNAME_LIKE_RE.match(ma.group(1)) and not _is_patronymic(ma.group(1)) and not self.is_excluded(ma.group(1)):
                     s.stop = ma.end(1)
-                    s.text = text[s.start:s.stop]
-                    s.normal = s.text
+                    s.normal = ner_text[s.start:s.stop]
+                # «Иванов И.И.»: NER иногда берёт только первую инициал — дотягиваем вторую
+                mi = re.match(r'\.\s?[А-ЯЁ]\.', text[s.stop:]) if s.stop < len(text) else None
+                if mi and (s.stop == 0 or text[s.stop - 1].isalpha()):
+                    s.stop += mi.end()
             for s in sorted(merged, key=lambda x: x.start, reverse=True):
-                # не трогать уже подставленные теги вида [ОРГАНИЗАЦИЯ_1]
-                if s.start > 0 and s.stop < len(text) and text[s.start - 1] == '[' and text[s.stop] == ']':
+                seg = text[s.start:s.stop]
+                # не трогать уже подставленные теги вида [ОРГАНИЗАЦИЯ_1]:
+                # спан задевает скобку тега или примыкает к ней
+                if ('[' in seg or ']' in seg
+                        or (s.start > 0 and text[s.start - 1] == '[')
+                        or (s.stop < len(text) and text[s.stop] == ']')):
                     continue
                 cat = {'PER': 'ФИО', 'LOC': 'АДРЕС', 'ORG': 'ОРГАНИЗАЦИЯ'}.get(s.type)
                 if cat == 'АДРЕС' and SETTLEMENT_BEFORE_RE.search(text[max(0, s.start - 20):s.start]):
                     # посёлок, село, город, станица, хутор — не обезличиваем
                     continue
                 if cat:
-                    excluded = self.org_is_excluded(s.text) if cat == 'ОРГАНИЗАЦИЯ' else self.is_excluded(s.text, s.normal or s.text)
+                    raw = text[s.start:s.stop]
+                    # одинокое отчество («ИВАНОВИЧ отказался») — не идентификатор: не тегируем
+                    if cat == 'ФИО' and ' ' not in raw.strip() and _is_patronymic(raw):
+                        continue
+                    norm = s.normal or ner_text[s.start:s.stop]
+                    excluded = self.org_is_excluded(raw) if cat == 'ОРГАНИЗАЦИЯ' else self.is_excluded(raw, norm)
                     if not excluded:
-                        text = text[:s.start] + self.get_tag(cat, s.text, s.normal or s.text) + text[s.stop:]
+                        text = text[:s.start] + self.get_tag(cat, raw, norm) + text[s.stop:]
         self.extract_org_aliases(text)
         text = self._replace_aliases(text)
         for stem, tag in sorted(self.known_surnames.items(), key=lambda x: len(x[0]), reverse=True):
