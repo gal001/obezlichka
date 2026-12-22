@@ -1,0 +1,62 @@
+name: build-exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Build exe
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onefile --name obezlichka `
+            --add-data "exceptions.txt;." `
+            --collect-all natasha --collect-all slovnet --collect-all yargy `
+            --collect-all razdel --collect-all navec --collect-all ipymarkup `
+            --collect-all pymorphy2 --collect-all pymorphy2_dicts_ru `
+            --collect-all pypdf --collect-all docx `
+            win_exe.py
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:USERPROFILE "Desktop\ОБЕЗЛИЧКА\INPUT"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          "Иванов Иван Иванович, СНИЛС 123-456-789 00, тел. +7 900 123-45-67" | Set-Content -Encoding UTF8 (Join-Path $work "test.txt")
+          "" | .\dist\obezlichka.exe
+          $out = Join-Path $env:USERPROFILE "Desktop\ОБЕЗЛИЧКА\OUTPUT\test.txt"
+          if (-not (Test-Path $out)) { throw "OUTPUT not created" }
+          $txt = Get-Content -Encoding UTF8 $out -Raw
+          Write-Host "OUT: $txt"
+          if ($txt -match "Иванов" -or $txt -match "123-456-789") { throw "PII not replaced" }
+          if ($txt -notmatch "\[ФИО_1\]") { throw "tag ФИО not found" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obezlichka-exe
+          path: dist/obezlichka.exe
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/obezlichka.exe
