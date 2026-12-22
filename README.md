@@ -5,6 +5,7 @@
 
 Статья и инструкция: https://gal001.github.io/obezlichka/
 Зеркало кода: https://sourcecraft.dev/karame1ka01/obezlichka
+English: [README.en.md](README.en.md)
 Лицензия MIT, автор nib.
 
 Теги: обезличка, обезличивание персональных данных, обезличить документ, обезличивание документов,
