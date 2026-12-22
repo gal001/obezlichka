@@ -10,6 +10,12 @@ import os
 import shutil
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _resource(name):
     """Путь к файлу, вложенному в сборку (--add-data)."""
