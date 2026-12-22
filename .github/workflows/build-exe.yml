@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --onefile --name obezlichka `
-            --add-data "exceptions.txt;." `
+            --add-data "exceptions.txt;." --add-data "README-SHORT.txt;." `
             --collect-all natasha --collect-all slovnet --collect-all yargy `
             --collect-all razdel --collect-all navec --collect-all ipymarkup `
             --collect-all pymorphy2 --collect-all pymorphy2_dicts_ru `
@@ -42,13 +42,16 @@ jobs:
           $work = Join-Path $env:USERPROFILE "Desktop\ОБЕЗЛИЧКА\INPUT"
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           "Иванов Иван Иванович, СНИЛС 123-456-789 00, тел. +7 900 123-45-67" | Set-Content -Encoding UTF8 (Join-Path $work "test.txt")
-          "" | .\dist\obezlichka.exe
+          "1`n`n0" | .\dist\obezlichka.exe
           $out = Join-Path $env:USERPROFILE "Desktop\ОБЕЗЛИЧКА\OUTPUT\test.txt"
           if (-not (Test-Path $out)) { throw "OUTPUT not created" }
           $txt = Get-Content -Encoding UTF8 $out -Raw
           Write-Host "OUT: $txt"
           if ($txt -match "Иванов" -or $txt -match "123-456-789") { throw "PII not replaced" }
           if ($txt -notmatch "\[ФИО_1\]") { throw "tag ФИО not found" }
+          $m = ("4`n`n0" | .\dist\obezlichka.exe 2>&1 | Out-String)
+          if ($m -notmatch "СХЕМА РАБОТЫ") { throw "menu not shown" }
+          if ($m -notmatch "СЛОВАРЬ ИСКЛЮЧЕНИЙ") { throw "README text not shown" }
 
       - uses: actions/upload-artifact@v4
         with:

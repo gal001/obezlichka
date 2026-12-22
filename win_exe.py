@@ -3,8 +3,8 @@
 """Точка входа для obezlichka.exe (Windows, PyInstaller onefile).
 
 Создаёт рабочую папку «ОБЕЗЛИЧКА» на рабочем столе (внутри INPUT и OUTPUT),
-кладёт туда exceptions.txt из сборки (если файла ещё нет) и запускает
-batch_process. Python и интернет не нужны.
+кладёт туда exceptions.txt из сборки (если файла ещё нет) и показывает меню
+с краткой схемой работы.
 """
 import os
 import shutil
@@ -38,6 +38,43 @@ def _desktop():
     return os.path.join(home, "Desktop")
 
 
+def _open_folder(path):
+    try:
+        os.startfile(path)  # Windows
+    except Exception as e:
+        print("Не удалось открыть папку:", path, "|", e)
+
+
+def _show_readme():
+    src = _resource("README-SHORT.txt")
+    if src:
+        with open(src, encoding="utf-8") as f:
+            print()
+            print(f.read())
+    else:
+        print("Краткая инструкция не найдена в сборке.")
+
+
+def _menu(workdir):
+    print()
+    print("=" * 62)
+    print("  ОБЕЗЛИЧКА — обезличивание документов")
+    print("=" * 62)
+    print("  Папка:  %s" % workdir)
+    print()
+    print("  СХЕМА РАБОТЫ:  INPUT  →  obezlichka.exe  →  OUTPUT")
+    print("  1. Положите документы в INPUT (.docx, .doc, .txt, .pdf).")
+    print("  2. Выберите пункт 1 в меню.")
+    print("  3. Готовые файлы появятся в OUTPUT.")
+    print()
+    print("  1 — Обработать документы из INPUT")
+    print("  2 — Открыть папку INPUT")
+    print("  3 — Открыть папку OUTPUT")
+    print("  4 — Показать краткую инструкцию (README)")
+    print("  0 — Выход")
+    print("-" * 62)
+
+
 def main():
     workdir = os.path.join(_desktop(), "ОБЕЗЛИЧКА")
     in_dir = os.path.join(workdir, "INPUT")
@@ -50,14 +87,37 @@ def main():
         if src:
             shutil.copyfile(src, ex_p)
     os.chdir(workdir)
-    print("Обезличка: рабочая папка", workdir)
-    print("Входные файлы:", in_dir)
-    print("Результат:", out_dir)
-    print()
-    import anonymize
-    anonymize.batch_process(in_dir, out_dir)
-    print()
-    input("Нажмите Enter, чтобы закрыть окно...")
+
+    while True:
+        _menu(workdir)
+        try:
+            choice = input("Ваш выбор: ").strip()
+        except EOFError:
+            break
+        if choice == "1":
+            import anonymize
+            print()
+            anonymize.batch_process(in_dir, out_dir)
+            print()
+            try:
+                input("Нажмите Enter...")
+            except EOFError:
+                break
+        elif choice == "2":
+            _open_folder(in_dir)
+        elif choice == "3":
+            _open_folder(out_dir)
+        elif choice == "4":
+            _show_readme()
+            print()
+            try:
+                input("Нажмите Enter...")
+            except EOFError:
+                break
+        elif choice == "0":
+            break
+        else:
+            print("Нет такого пункта. Введите 0, 1, 2, 3 или 4.")
 
 
 if __name__ == "__main__":
